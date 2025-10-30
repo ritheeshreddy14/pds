@@ -1,0 +1,516 @@
+#i2c
+
+Arduino code
+
+// Include the Wire library for I2C
+#include <Wire.h>
+  const int ledPin = 13;
+  void setup() 
+  {
+    Wire.begin(0x8);
+    Wire.onReceive(receiveEvent);
+    pinMode(ledPin, OUTPUT);
+    digitalWrite(ledPin, LOW);
+  }
+// Function that executes whenever data is received from master
+    void receiveEvent(int n) 
+  {
+    while (Wire.available()) 
+    { // loop through all but the last
+    char c = Wire.read(); // receive byte as a character
+    digitalWrite(ledPin, c);
+  }
+}
+  void loop() 
+  {
+    
+    delay(100);
+}
+
+pi code
+
+
+from smbus import SMBus
+addr = 0x8 # bus address
+bus = SMBus(1)
+numb = 1
+print ("Enter 1 for ON or 0 for OFF")
+while numb == 1:
+	ledstate = input(">>>> ")
+	if ledstate == "1":
+		bus.write_byte(addr, 0x1) # switch it on
+	elif ledstate == "0":
+		bus.write_byte(addr, 0x0) # switch it off
+	else:
+		numb = 0
+
+
+#mqtt
+
+esp code
+
+#include <WiFi.h>
+#include <PubSubClient.h>
+
+#define LED_PIN 13
+#define IR_PIN 14
+
+const char* ssid = "wifiname";
+const char* pwd = "password";
+
+const char* mqtt_server = "192.168.173.144";
+
+char tempString[20];
+WiFiClient espClient;
+PubSubClient client(espClient);
+
+void callback(char *topic, byte *message, unsigned int length)
+{
+    Serial.print("Message arrived on topic: ");
+    Serial.println(topic);
+
+    // Convert message bytes to string
+    String messageTemp;
+    for (unsigned int i = 0; i < length; i++) {
+        messageTemp += (char)message[i];
+    }
+
+    Serial.print("Message: ");
+    Serial.println(messageTemp);
+
+    // Check if acknowledgment is received from Raspberry Pi
+    if (String(topic) == "ESP32/Acknowledgement") {
+        Serial.println("Acknowledgment received from Raspberry Pi!");
+    }
+}
+
+void setup(){
+    Serial.begin(9600);
+    pinMode(LED_PIN,OUTPUT);
+    pinMode(IR_PIN, INPUT);
+
+    Serial.println("connecting to wifi");
+     WiFi.begin(ssid, password);
+    while (WiFi.status() != WL_CONNECTED) {
+        delay(500);
+        Serial.print(".");
+    }
+    Serial.println();
+    Serial.print("Connected to WiFi with IP: ");
+    Serial.println(WiFi.localIP());
+
+    client.setServer(mqtt_server,1883);
+    client.setCallback(callback);
+
+    while(!client.connected())
+    {
+        Serial.println("Connecting to MQTT...");
+        if(client.connect("espclient"))
+        {
+            Serial.println("Connected to MQTT broker ");
+            
+            client.subscribe("ESP32/Acknowledgement");
+        }
+        else {
+        Serial.print("Failed to connect, state: ");
+        Serial.println(client.state());
+        delay(2000);
+        }
+    }
+
+
+    
+ }
+
+ void loop() {
+  // Maintain MQTT connection
+  client.loop();
+
+  bool IRstatus = digitalRead(IR_PIN);
+
+  if (IRstatus) {
+    digitalWrite(LED_PIN, LOW);
+    strcpy(tempString, "LED OFF");
+  } else {
+    digitalWrite(LED_PIN, HIGH);
+    strcpy(tempString, "LED ON");
+  }
+
+  // Publish LED status
+  client.publish("ESP32/Temperaturedataread", tempString);
+
+  delay(2000);
+}
+
+pi code
+  import pahto.mqtt.client as mqtt
+
+broker_address="192.168.173.114"
+
+client=mqtt.client("PiClient")
+client.connect(broker_address)
+
+def on_message(client, user_data, message):
+    print("Message Received :", message.payload.decode("utf-8"))
+    client.publish("ESP32/Acknowledgement",
+                   "Message received from ESP32, sent from Pi")
+    
+client.on_message = on_message
+
+# Subscribe to topic where ESP32 publishes its data
+client.subscribe("ESP32/Temperaturedataread")
+
+# Start MQTT background thread to process network traffic
+client.loop_start()
+
+# Keep the program running indefinitely
+while True:
+    pass
+    
+
+#webbrowse
+
+#include <WiFi.h>
+#include <HTTPClient.h>
+
+const char* ssid = "wifiName";
+const char* password = "pswd";
+
+void setup() {
+    Serial.begin(9600);
+    WiFi.begin(ssid, password);
+    Serial.println("connecting ");
+    
+    while (WiFi.status() != WL_CONNECTED) {
+        delay(500);
+        Serial.print(".. ");
+    }
+
+    Serial.println("");
+    Serial.print("Connected to wifi network with ip address ");
+    Serial.println(WiFi.localIP());
+    Serial.println("Timer set to 5 seconds (timerDelay variable), it will take 5 seconds before publishing the first reading.");
+}
+
+void loop() {
+    if (WiFi.status() == WL_CONNECTED) {
+        HTTPClient http;
+        http.begin("http://192.168.243.153:8000/get-sensor?temperature=243");
+
+        int httpCode = http.GET();
+        
+        if (httpCode > 0) { 
+            String payload = http.getString();
+            Serial.println(httpCode);
+            Serial.println(payload);
+        }
+        else {
+            Serial.println("Error on HTTP request");
+        }
+        
+        http.end();
+    }
+
+    delay(10000);
+}
+  pi code
+
+from flask import Flask, request
+
+app=Flask(__name__)
+l=[]
+
+@app.route('/')
+def index():
+    return 'OK', 200
+
+@app.route('/get-sensor',methods=['GET'])
+def data():
+    if request.method=='GET':
+            args=request.args 
+            temperature=args.get('temperature')
+            l.append(temperature)
+            return temperature
+    else:
+        return 'Wrong'
+
+@app.route('/get')
+def data1():
+    sensor_data = '<ul>'
+    for item in l:
+        sensor_data += f'<li>{item}</li>'
+    sensor_data += '</ul>'
+    return sensor_data
+
+if __name__ == '__main__':
+    app.run(debug=True, port=8000, host='0.0.0.0')
+
+
+#thingspeak code 
+
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include "DHT.h"
+
+// Replace with your network credentials
+const char* ssid = "m01";
+const char* password = "12345678";
+
+// Replace with your ThingSpeak API key
+String apiKey = "INMKRPG1ND53G3P0";
+const char* server = "http://api.thingspeak.com/update?";
+
+// DHT settings
+#define DHTPIN 4       // GPIO connected to DHT11 (e.g., GPIO4)
+#define DHTTYPE DHT11  // DHT 11
+
+DHT dht(DHTPIN, DHTTYPE);
+
+void setup() {
+  Serial.begin(115200);
+  dht.begin();
+
+  WiFi.begin(ssid, password);
+  Serial.print("Connecting to WiFi...");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\nConnected to WiFi");
+}
+
+void loop() {
+  float h = dht.readHumidity();
+  float t = dht.readTemperature();  // Celsius
+
+  // Check if reading was successful
+  if (isnan(h) || isnan(t)) {
+    Serial.println("Failed to read from DHT sensor!");
+    delay(2000);
+    return;
+  }
+
+  Serial.print("Temperature: ");
+  Serial.print(t);
+  Serial.print(" °C, Humidity: ");
+  Serial.print(h);
+  Serial.println(" %");
+
+  if (WiFi.status() == WL_CONNECTED) {
+    HTTPClient http;
+    String url = String(server) + "api_key=" + apiKey + "&field1=" + String(t) + "&field2=" + String(h);
+    http.begin(url);
+
+    int httpResponseCode = http.GET();
+
+    if (httpResponseCode > 0) {
+      Serial.print("Data sent successfully. Response code: ");
+      Serial.println(httpResponseCode);
+    } else {
+      Serial.print("Error sending data. HTTP response code: ");
+      Serial.println(httpResponseCode);
+    }
+
+    http.end();
+  } else {
+    Serial.println("WiFi not connected.");
+  }
+
+  delay(15000);  // ThingSpeak accepts updates every 15 seconds
+}
+
+
+#taskScheduling rtos
+
+#include <Arduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+TaskHandle_t xHandle1, xHandle2;
+
+#define rled 4
+#define gled 5
+
+void setup() {
+  pinMode(rled, OUTPUT);
+  pinMode(gled, OUTPUT);
+  Serial.begin(9600);
+
+  xTaskCreate(taskOne, "TaskOne", 10000, NULL, 1, &xHandle1);
+  Serial.println("\ninside setup");
+}
+
+void loop() {
+  delay(1000);
+}
+
+void taskOne(void *parameter) {
+  int i = 0;
+  Serial.println("\nHello from task 1");
+
+  while (i < 4) {
+    Serial.print("Task 1:");
+
+    if (i == 2) {
+      xTaskCreate(taskTwo, "TaskTwo", 10000, NULL, 2, &xHandle2);
+    }
+
+    digitalWrite(rled, HIGH);
+    digitalWrite(gled, LOW);
+    Serial.println(i);
+
+    vTaskDelay(pdMS_TO_TICKS(5000));
+    i++;
+  }
+
+  Serial.println("Ending task 1");
+  vTaskDelete(NULL);
+}
+
+void taskTwo(void *parameter) {
+  int i = 0;
+  Serial.println("\nHello from task 2");
+
+  while (i < 4) {
+    Serial.print("Task 2:");
+    digitalWrite(gled, HIGH);
+    digitalWrite(rled, LOW);
+    Serial.println(i);
+
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    i++;
+  }
+
+  Serial.println("Ending task 2");
+  vTaskDelete(NULL);
+}
+
+
+#semaphore rtos
+
+#include <stdio.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include "freertos/semphr.h"
+
+SemaphoreHandle_t mySemaphore;
+
+void setup() {
+  Serial.begin(9600);
+  Serial.println("inside setup");
+
+  // Create a binary semaphore if not already created
+  if (mySemaphore == NULL) {
+    mySemaphore = xSemaphoreCreateBinary();
+    if (mySemaphore != NULL) {
+      xSemaphoreGive(mySemaphore); // Make the Serial Port available
+    }
+  }
+
+  // Create tasks
+  xTaskCreate(TaskLed, "Led", 10000, NULL, 1, NULL);
+  xTaskCreate(TaskBlink, "LedBlink", 10000, NULL, 1, NULL);
+
+  // Initialize LED pins
+  digitalWrite(7, LOW);
+  digitalWrite(8, LOW);
+}
+
+void loop() {
+  // Empty loop since tasks handle the logic
+}
+
+void TaskLed(void *pvParameters) {
+  (void) pvParameters;
+  Serial.println("inside taskled");
+  pinMode(8, OUTPUT);
+
+  for (;;) {
+    if (xSemaphoreTake(mySemaphore, (TickType_t)10) != pdTRUE) {
+      Serial.println("waiting inside taskled for semaphore");
+      digitalWrite(8, LOW);
+    } else {
+      Serial.println("semaphore taken inside taskled");
+      digitalWrite(8, HIGH);
+      delay(5000);
+      xSemaphoreGive(mySemaphore);
+      Serial.println("semaphore given by taskled");
+      delay(1000);
+    }
+  }
+}
+
+void TaskBlink(void *pvParameters) {
+  (void) pvParameters;
+  Serial.println("inside taskblink");
+  pinMode(7, OUTPUT);
+
+  for (;;) {
+    if (xSemaphoreTake(mySemaphore, (TickType_t)10) != pdTRUE) {
+      Serial.println("waiting inside taskblink for semaphore");
+      digitalWrite(7, LOW);
+    } else {
+      Serial.println("semaphore taken inside taskblink");
+      digitalWrite(7, HIGH);
+      delay(5000);
+      xSemaphoreGive(mySemaphore);
+      Serial.println("semaphore given by taskblink");
+      delay(1000);
+    }
+  }
+}
+
+
+
+#pi 
+
+#ledblinking
+
+import RPi.GPIO as GPIO
+import time
+
+led = 2  # GPIO pin number for LED
+
+# Set pin numbering mode
+GPIO.setmode(GPIO.BCM)  
+
+# Set pin as output
+GPIO.setup(led, GPIO.OUT)
+
+try:-
+    while True:
+        GPIO.output(led, GPIO.HIGH)  # Turn LED ON
+        time.sleep(1)               # Wait 1 second
+        GPIO.output(led, GPIO.LOW)   # Turn LED OFF
+        time.sleep(1)               # Wait 1 second
+
+except KeyboardInterrupt:
+    print("Program stopped")
+
+finally:
+    GPIO.cleanup()  # Reset all GPIO pins
+
+
+#pi ir sensor
+
+import RPi.GPIO as GPIO
+import time
+
+led = 2
+IRSensor = 4
+
+GPIO.setmode(GPIO.BCM)
+GPIO.setup(led, GPIO.OUT)
+GPIO.setup(IRSensor, GPIO.IN)
+
+try:
+    while True:
+        if GPIO.input(IRSensor) == 0:
+            GPIO.output(led, GPIO.HIGH)
+        else:
+            GPIO.output(led, GPIO.LOW)
+        time.sleep(0.1)  # Optional: reduce CPU usage
+except KeyboardInterrupt:
+    print("Program terminated by user")
+finally:
+    GPIO.cleanup()
